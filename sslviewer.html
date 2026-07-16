@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TLS Handshake Inspector — JDK SSL debug log visualizer</title>
+<style>
+:root{
+  --bg:#0A0F1A; --panel:#101828; --panel2:#141F36; --line:#223052; --line2:#2C3E63;
+  --tx:#53C7F0; --rx:#F0A64B; --ok:#52D68A; --err:#F26D6D; --warn:#E8B84B; --resume:#9D8CFF;
+  --text:#E8EEF9; --muted:#7E90AE; --muted2:#5A6B8A;
+  --mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --r:10px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;overflow:hidden}
+button{font-family:inherit;cursor:pointer}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- top bar ---------- */
+#topbar{display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+#topbar .logo{font-family:var(--mono);font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--text);white-space:nowrap}
+#topbar .logo b{color:var(--tx)} #topbar .logo i{color:var(--rx);font-style:normal}
+#filemeta{font-family:var(--mono);font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+#openBtn{background:var(--panel2);border:1px solid var(--line2);color:var(--text);border-radius:8px;padding:7px 14px;font-size:13px}
+#openBtn:hover{border-color:var(--tx)}
+#topstats{display:flex;gap:8px}
+.stat-chip{font-family:var(--mono);font-size:11px;padding:4px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);white-space:nowrap}
+.stat-chip b{color:var(--text);font-weight:600}
+.stat-chip.ok b{color:var(--ok)} .stat-chip.err b{color:var(--err)} .stat-chip.res b{color:var(--resume)} .stat-chip.warn b{color:var(--warn)}
+
+/* ---------- layout ---------- */
+#app{display:flex;height:calc(100% - 52px)}
+#sidebar{width:290px;min-width:290px;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column}
+#main{flex:1;overflow-y:auto;position:relative}
+
+/* ---------- sidebar ---------- */
+#sideControls{padding:12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+#search{background:var(--bg);border:1px solid var(--line2);color:var(--text);border-radius:8px;padding:8px 10px;font-size:13px;width:100%;outline:none}
+#search:focus{border-color:var(--tx)}
+#sideControls label{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);user-select:none;cursor:pointer}
+#sessionList{flex:1;overflow-y:auto;padding:6px}
+.sess{padding:9px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:2px}
+.sess:hover{background:var(--panel2)}
+.sess.active{background:var(--panel2);border-color:var(--line2)}
+.sess .row1{display:flex;align-items:center;gap:7px}
+.sess .host{font-family:var(--mono);font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.sess .row2{display:flex;gap:8px;margin-top:3px;font-family:var(--mono);font-size:10.5px;color:var(--muted2);white-space:nowrap;overflow:hidden}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.dot.completed{background:var(--ok)} .dot.failed{background:var(--err)}
+.dot.resumed{background:var(--resume)} .dot.incomplete{background:var(--warn)} .dot.in-progress{background:var(--warn)}
+#envBox{border-top:1px solid var(--line);padding:10px 12px;max-height:180px;overflow-y:auto}
+#envBox h4{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted2);margin-bottom:6px}
+#envBox .env-line{font-family:var(--mono);font-size:10.5px;color:var(--muted);padding:2px 0;word-break:break-all}
+
+/* ---------- empty / hero ---------- */
+#hero{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:18px;padding:32px}
+#dropzone{border:1.5px dashed var(--line2);border-radius:16px;padding:56px 72px;text-align:center;transition:border-color .15s,background .15s;max-width:640px}
+#dropzone.drag{border-color:var(--tx);background:rgba(83,199,240,.05)}
+#dropzone h1{font-family:var(--mono);font-size:19px;font-weight:600;letter-spacing:.02em;margin-bottom:10px}
+#dropzone h1 .c{color:var(--tx)} #dropzone h1 .s{color:var(--rx)}
+#dropzone p{color:var(--muted);font-size:13.5px;line-height:1.65;margin-bottom:6px}
+#dropzone code{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:2px 7px;border-radius:5px;color:var(--warn)}
+#dropzone .btns{display:flex;gap:10px;justify-content:center;margin-top:20px}
+#dropzone .btns button{border-radius:8px;padding:9px 18px;font-size:13.5px;border:1px solid var(--line2)}
+#browseBtn{background:var(--tx);border-color:var(--tx)!important;color:#06121C;font-weight:600}
+#sampleBtn{background:transparent;color:var(--muted)}
+#sampleBtn:hover{color:var(--text);border-color:var(--muted)}
+
+/* ---------- progress ---------- */
+#progressWrap{display:none;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:14px}
+#progressBar{width:340px;height:6px;background:var(--panel2);border-radius:99px;overflow:hidden}
+#progressFill{height:100%;width:0%;background:linear-gradient(90deg,var(--tx),var(--rx));transition:width .12s}
+#progressLabel{font-family:var(--mono);font-size:12px;color:var(--muted)}
+
+/* ---------- session view ---------- */
+#sessionView{display:none;padding:22px 26px 90px;max-width:1060px;margin:0 auto}
+#sessHeader{margin-bottom:6px}
+#sessHeader .titleRow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#sessHeader h2{font-family:var(--mono);font-size:17px;font-weight:600}
+.badge{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;padding:3px 10px;border-radius:999px;border:1px solid}
+.badge.completed{color:var(--ok);border-color:var(--ok)} .badge.failed{color:var(--err);border-color:var(--err)}
+.badge.resumed{color:var(--resume);border-color:var(--resume)} .badge.incomplete,.badge.in-progress{color:var(--warn);border-color:var(--warn)}
+#sessMeta{display:flex;gap:16px;flex-wrap:wrap;margin-top:9px;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+#sessMeta b{color:var(--text);font-weight:500}
+#sessNav{display:flex;gap:6px;margin-left:auto}
+#sessNav button{background:var(--panel2);border:1px solid var(--line2);color:var(--muted);border-radius:7px;padding:4px 12px;font-size:12px}
+#sessNav button:hover{color:var(--text)}
+
+/* ---------- sequence diagram ---------- */
+#lanes{display:grid;grid-template-columns:118px 1fr;position:sticky;top:0;background:var(--bg);z-index:5;padding-top:16px}
+#laneHead{grid-column:2;display:flex;justify-content:space-between;padding:0 6px 10px;border-bottom:1px solid var(--line)}
+.laneLabel{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;padding:5px 14px;border-radius:7px;border:1px solid}
+.laneLabel.client{color:var(--tx);border-color:var(--tx);background:rgba(83,199,240,.07)}
+.laneLabel.server{color:var(--rx);border-color:var(--rx);background:rgba(240,166,75,.07)}
+#steps{position:relative}
+#steps::before,#steps::after{content:'';position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+#steps::before{left:calc(118px + 42px)}
+#steps::after{right:42px}
+.step{display:grid;grid-template-columns:118px 1fr;align-items:center;min-height:52px;position:relative}
+.step .ts{font-family:var(--mono);font-size:10.5px;color:var(--muted2);text-align:right;padding-right:14px;line-height:1.5}
+.step .ts .abs{color:var(--muted)} .step .ts .delta{color:var(--muted2)}
+.step .ts .delta.slow{color:var(--warn)}
+.arrowZone{position:relative;height:100%;min-height:52px;margin:0 42px;cursor:pointer;display:flex;flex-direction:column;justify-content:center}
+.arrowZone:hover .msgLabel{color:var(--text)}
+.arrowZone:hover .wire{opacity:1}
+.msgLabel{font-family:var(--mono);font-size:12.5px;font-weight:600;text-align:center;margin-bottom:3px;transition:color .1s}
+.msgSub{font-family:var(--mono);font-size:10.5px;color:var(--muted);text-align:center;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wire{position:relative;height:2px;opacity:.85}
+.wire::after{content:'';position:absolute;top:-4px;border:5px solid transparent}
+.out .msgLabel{color:var(--tx)} .out .wire{background:linear-gradient(90deg,var(--tx),rgba(83,199,240,.25))}
+.out .wire::after{right:-2px;border-left-color:var(--tx)}
+.in .msgLabel{color:var(--rx)} .in .wire{background:linear-gradient(270deg,var(--rx),rgba(240,166,75,.25))}
+.in .wire::after{left:-2px;border-right-color:var(--rx)}
+.step.selected .arrowZone{background:rgba(83,199,240,.05);border-radius:8px}
+.eventBand{grid-column:2;margin:6px 42px;border-radius:8px;padding:10px 14px;font-family:var(--mono);font-size:12px;cursor:pointer;border:1px solid}
+.eventBand.err{background:rgba(242,109,109,.08);border-color:rgba(242,109,109,.45);color:var(--err)}
+.eventBand.err small{display:block;color:var(--muted);margin-top:4px;font-size:10.5px;white-space:pre-wrap}
+.certStrip{grid-column:2;margin:2px 42px 10px;display:flex;gap:8px;flex-wrap:wrap}
+.certChip{font-family:var(--mono);font-size:10.5px;padding:4px 10px;border-radius:6px;border:1px solid var(--line2);color:var(--muted);cursor:pointer}
+.certChip:hover{color:var(--text);border-color:var(--muted)}
+.certChip.expired{border-color:var(--err);color:var(--err)}
+.certChip.expiring{border-color:var(--warn);color:var(--warn)}
+.tick{font-family:var(--mono);font-size:10px;color:var(--muted2);grid-column:2;text-align:center;padding:8px 0 2px;letter-spacing:.1em;text-transform:uppercase}
+
+/* ---------- drawer ---------- */
+#drawer{position:fixed;top:52px;right:0;bottom:0;width:min(520px,90vw);background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .18s ease;z-index:20;display:flex;flex-direction:column}
+@media (prefers-reduced-motion: reduce){#drawer{transition:none}.wire,#progressFill{transition:none}}
+#drawer.open{transform:translateX(0)}
+#drawerHead{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+#drawerHead h3{font-family:var(--mono);font-size:14px;flex:1}
+#drawerClose{background:none;border:none;color:var(--muted);font-size:20px;line-height:1;padding:4px 8px}
+#drawerClose:hover{color:var(--text)}
+#drawerBody{flex:1;overflow-y:auto;padding:16px 18px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:6px 12px;font-family:var(--mono);font-size:12px;margin-bottom:16px}
+.kv dt{color:var(--muted2)} .kv dd{color:var(--text);word-break:break-word}
+.kv dd.hl-tx{color:var(--tx)} .kv dd.hl-rx{color:var(--rx)} .kv dd.hl-err{color:var(--err)} .kv dd.hl-ok{color:var(--ok)} .kv dd.hl-warn{color:var(--warn)}
+#drawerBody h4{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted2);margin:18px 0 8px}
+#drawerBody pre{font-family:var(--mono);font-size:11px;line-height:1.55;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;color:var(--muted)}
+.certCard{border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin-bottom:10px;position:relative}
+.certCard.expired{border-color:var(--err)} .certCard.expiring{border-color:var(--warn)}
+.certCard .cn{font-family:var(--mono);font-size:13px;font-weight:600;margin-bottom:2px}
+.certCard .role{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted2);margin-bottom:8px}
+.certCard .flag{position:absolute;top:12px;right:12px;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;padding:2px 8px;border-radius:99px;border:1px solid}
+.certCard .flag.expired{color:var(--err);border-color:var(--err)}
+.certCard .flag.expiring{color:var(--warn);border-color:var(--warn)}
+.certCard .flag.valid{color:var(--ok);border-color:var(--ok)}
+.certCard .kv{margin-bottom:0;grid-template-columns:120px 1fr;font-size:11px}
+.chainLink{text-align:center;color:var(--muted2);font-size:11px;margin:2px 0 8px;font-family:var(--mono)}
+.suiteList{font-family:var(--mono);font-size:11px;line-height:1.7;color:var(--muted)}
+.suiteList .sel{color:var(--ok)}
+#backdrop{position:fixed;inset:52px 0 0 0;background:rgba(5,9,17,.4);opacity:0;pointer-events:none;transition:opacity .15s;z-index:15}
+#backdrop.open{opacity:1;pointer-events:auto}
+input[type=file]{display:none}
+kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line2);border-radius:4px;padding:1px 5px;color:var(--muted)}
+#hintbar{position:fixed;bottom:0;left:290px;right:0;padding:6px 16px;font-size:11px;color:var(--muted2);background:var(--bg);border-top:1px solid var(--line);display:none;font-family:var(--mono)}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div class="logo"><b>TX</b>/<i>RX</i>&nbsp; TLS HANDSHAKE INSPECTOR</div>
+  <div id="filemeta"></div>
+  <div id="topstats"></div>
+  <button id="openBtn">Open log…</button>
+  <input type="file" id="fileInput" accept=".log,.txt,.out,text/plain">
+</div>
+<div id="app">
+  <div id="sidebar">
+    <div id="sideControls">
+      <input id="search" type="text" placeholder="Filter: host, thread, suite…" disabled>
+      <label><input type="checkbox" id="failedOnly" disabled> Failed sessions only</label>
+    </div>
+    <div id="sessionList"></div>
+    <div id="envBox" style="display:none"><h4>JVM TLS environment</h4><div id="envLines"></div></div>
+  </div>
+  <div id="main">
+    <div id="hero">
+      <div id="dropzone">
+        <h1><span class="c">Client</span> ⇄ <span class="s">Server</span> — see every handshake</h1>
+        <p>Drop a Java SSL debug log here. Works with JDK 11/17/21 output from<br><code>-Djavax.net.debug=ssl,handshake</code> or <code>ssl:all</code> — noise is filtered automatically.</p>
+        <p>Everything runs locally in this page. No upload, no network.</p>
+        <div class="btns">
+          <button id="browseBtn">Browse for log file</button>
+          <button id="sampleBtn">Load sample log</button>
+        </div>
+      </div>
+    </div>
+    <div id="progressWrap">
+      <div id="progressBar"><div id="progressFill"></div></div>
+      <div id="progressLabel">Parsing…</div>
+    </div>
+    <div id="sessionView">
+      <div id="sessHeader"></div>
+      <div id="lanes"><div></div><div id="laneHead"></div></div>
+      <div id="steps"></div>
+    </div>
+  </div>
+</div>
+<div id="backdrop"></div>
+<div id="drawer">
+  <div id="drawerHead"><h3 id="drawerTitle"></h3><button id="drawerClose" title="Close (Esc)">×</button></div>
+  <div id="drawerBody"></div>
+</div>
+<div id="hintbar"><kbd>↑</kbd><kbd>↓</kbd> switch session &nbsp;·&nbsp; click any arrow for full payload &nbsp;·&nbsp; <kbd>Esc</kbd> close panel</div>
+
+<script type="text/plain" id="worker-src">
+/* ============ JDK 11+/17/21 javax.net.debug SSL log parser ============ */
+/* Record header: javax.net.ssl|LEVEL|threadId|threadName|timestamp|source|message */
+const HDR_RE = /^javax\.net\.ssl\|([A-Z]+)\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$/;
+
+const HS_TYPES = [
+  'ClientHello','ServerHello','HelloRetryRequest','EncryptedExtensions',
+  'CertificateRequest','CertificateVerify','CertificateStatus','Certificate',
+  'ServerKeyExchange','ClientKeyExchange','ServerHelloDone','Finished',
+  'NewSessionTicket','KeyUpdate','ChangeCipherSpec'
+];
+
+// Messages whose multi-line payload we capture. Everything else with a '(' payload is skimmed.
+function classifyMessage(msg) {
+  // e.g. "Produced ClientHello handshake message (", "Consuming server Certificate handshake message ("
+  let m = msg.match(/^(Produced|Consuming|Consumed)\s+(?:client\s+|server\s+)?([A-Za-z]+)\s+(?:handshake\s+message|message|post-handshake message)/);
+  if (m) {
+    const t = HS_TYPES.find(t => t.toLowerCase() === m[2].toLowerCase());
+    if (t) return { kind: 'handshake', type: t, dir: m[1] === 'Produced' ? 'out' : 'in', capture: t !== 'ChangeCipherSpec' };
+  }
+  if (/ChangeCipherSpec/i.test(msg)) {
+    const dir = /^Produced/.test(msg) ? 'out' : 'in';
+    return { kind: 'handshake', type: 'ChangeCipherSpec', dir, capture: false };
+  }
+  m = msg.match(/^(Received|Produced)\s+(?:fatal\s+|warning\s+)?alert/i);
+  if (m) return { kind: 'alert', dir: m[1] === 'Produced' ? 'out' : 'in', capture: true, inline: msg };
+  if (/^Fatal \(/.test(msg)) return { kind: 'fatal', capture: true, inline: msg };
+  if (/^Negotiated protocol version/i.test(msg)) return { kind: 'negotiated', capture: false, inline: msg };
+  if (/^Session initialized:/i.test(msg)) return { kind: 'sessionInit', capture: false, inline: msg };
+  if (/^(trustStore is|trustStore type is|trustStore provider is|keyStore is|keyStore type is|Reload the trust store|Reloaded)/i.test(msg))
+    return { kind: 'env', capture: false, inline: msg };
+  if (/^Found trusted certificate/i.test(msg)) return { kind: 'trusted', capture: true };
+  if (/^adding as trusted certificates/i.test(msg)) return { kind: 'env', capture: false, inline: msg };
+  return null;
+}
+
+function parseTs(s) {
+  // "2023-10-05 14:23:45.123 IST" -> ms (zone ignored; deltas within one log share a zone)
+  const m = s.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\.(\d{3})/);
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]);
+}
+
+/* ---------- payload field extraction ---------- */
+function extractClientHello(p) {
+  const out = {};
+  let m = p.match(/"client version"\s*:\s*"([^"]+)"/); if (m) out.clientVersion = m[1];
+  m = p.match(/"cipher suites"\s*:\s*"?\[([\s\S]*?)\]"?/); if (m) out.offeredSuites = m[1].split(',').map(s => s.trim()).filter(Boolean);
+  m = p.match(/type=host_name[^,]*,\s*value=([^\s\n\r}]+)/); if (m) out.sni = m[1];
+  m = p.match(/"supported_versions[^"]*"\s*:\s*\{\s*"versions"\s*:\s*\[([^\]]+)\]/); if (m) out.supportedVersions = m[1].split(',').map(s => s.trim());
+  m = p.match(/"application_layer_protocol_negotiation[^"]*"\s*:\s*\{\s*"protocol names"\s*:\s*\[([^\]]+)\]/); if (m) out.alpn = m[1].split(',').map(s => s.trim());
+  m = p.match(/"session id"\s*:\s*"([^"]*)"/); if (m && m[1]) out.sessionId = m[1].slice(0, 24) + (m[1].length > 24 ? '…' : '');
+  if (/"pre_shared_key/.test(p)) out.psk = true;
+  const groups = p.match(/"key_share[^"]*"\s*:\s*\{([\s\S]*?)\n\s*\}/);
+  if (groups) { const g = groups[1].match(/named group:\s*([A-Za-z0-9_\-]+)/g); if (g) out.keyShareGroups = g.map(x => x.replace(/named group:\s*/, '')); }
+  return out;
+}
+
+function extractServerHello(p) {
+  const out = {};
+  let m = p.match(/"server version"\s*:\s*"([^"]+)"/); if (m) out.serverVersion = m[1];
+  m = p.match(/"cipher suite"\s*:\s*"([^"]+)"/); if (m) out.cipherSuite = m[1];
+  m = p.match(/"selected version"\s*:\s*\[([^\]]+)\]/); if (m) out.selectedVersion = m[1].trim();
+  if (/"pre_shared_key/.test(p)) out.pskAccepted = true;
+  m = p.match(/"session id"\s*:\s*"([^"]*)"/); if (m && m[1]) out.sessionId = m[1].slice(0, 24) + (m[1].length > 24 ? '…' : '');
+  if (/HelloRetryRequest/i.test(p) || /CF 21 AD 74 E5 9A 61 11/i.test(p)) out.helloRetry = true;
+  return out;
+}
+
+function extractCerts(p) {
+  const certs = [];
+  // Split on each "certificate" : { block (JDK prints exactly this inside certificate_list)
+  const re = /"certificate"\s*:\s*\{/g;
+  let m, starts = [];
+  while ((m = re.exec(p)) !== null) starts.push(m.index);
+  for (let i = 0; i < starts.length; i++) {
+    const seg = p.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : p.length);
+    const c = {};
+    const f = (re2) => { const mm = seg.match(re2); return mm ? mm[1].trim() : null; };
+    c.serial = f(/"serial number"\s*:\s*"?([^"\n]+)"?/);
+    c.sigAlg = f(/"signature algorithm"\s*:\s*"([^"]+)"/);
+    c.issuer = f(/"issuer"\s*:\s*"([^"]+)"/);
+    c.notBefore = f(/"not before"\s*:\s*"([^"]+)"/);
+    c.notAfter = f(/"not\s+after"\s*:\s*"([^"]+)"/);   // JDK prints "not  after" (two spaces)
+    c.subject = f(/"subject"\s*:\s*"([^"]+)"/);
+    c.keyAlg = f(/"subject public key"\s*:\s*"?([^"\n,]+)"?/);
+    const san = seg.match(/SubjectAlternativeName\s*\[([\s\S]*?)\]/);
+    if (san) {
+      const names = san[1].match(/(DNSName|IPAddress|RFC822Name):\s*\S+/g);
+      if (names) c.san = names.map(s => s.trim());
+    }
+    if (/BasicConstraints[\s\S]{0,120}?CA:\s*true/i.test(seg)) c.isCA = true;
+    c.notAfterMs = c.notAfter ? parseTs(c.notAfter) : null;
+    c.notBeforeMs = c.notBefore ? parseTs(c.notBefore) : null;
+    if (c.subject || c.serial) certs.push(c);
+  }
+  return certs;
+}
+
+function extractAlert(p, inline) {
+  const out = {};
+  let m = p && p.match(/"level"\s*:\s*"([^"]+)"/); if (m) out.level = m[1];
+  m = p && p.match(/"description"\s*:\s*"([^"]+)"/); if (m) out.description = m[1];
+  if (!out.description && inline) {
+    m = inline.match(/alert[:\s]+([a-z_]+)/i); if (m) out.description = m[1];
+    if (/fatal/i.test(inline)) out.level = out.level || 'fatal';
+  }
+  return out;
+}
+
+/* ---------- streaming line consumer ---------- */
+function createParser() {
+  const MAX_PAYLOAD = 64 * 1024, MAX_EVENTS = 800, MAX_SESSIONS = 3000;
+  const sessions = [], env = [], threads = new Map();
+  let cur = null;           // multi-line capture state {evt, buf, len, depth, skim}
+  let stats = { lines: 0, records: 0, kept: 0, dropped: 0 };
+  let pendingError = null;  // ERROR record collecting stack trace lines
+
+  function sessionFor(threadName, ts, isClientHello) {
+    let s = threads.get(threadName);
+    const needNew = !s || (isClientHello && s.sawHello && !s.awaitRetry);
+    if (needNew) {
+      if (sessions.length >= MAX_SESSIONS) return s || dummy(threadName);
+      s = { id: sessions.length + 1, thread: threadName, startTs: ts, endTs: ts,
+            events: [], role: null, status: 'in-progress', version: null, suite: null,
+            sni: null, alpn: null, sawHello: false, awaitRetry: false, resumed: false,
+            certs: [], alerts: [], errors: [], truncated: false };
+      sessions.push(s); threads.set(threadName, s);
+    }
+    return s;
+  }
+  function dummy(t) { return { events: [], alerts: [], errors: [], certs: [], truncated: true, thread: t }; }
+
+  function push(s, evt) {
+    s.endTs = evt.ts || s.endTs;
+    if (s.events.length < MAX_EVENTS) { s.events.push(evt); stats.kept++; }
+    else s.truncated = true;
+  }
+
+  function finishCapture() {
+    if (!cur) return;
+    const { evt, s } = cur;
+    if (!cur.skim && evt) {
+      const p = cur.buf.join('\n');
+      evt.raw = p.length > MAX_PAYLOAD ? p.slice(0, MAX_PAYLOAD) + '\n…[truncated]' : p;
+      enrich(s, evt, p);
+    }
+    cur = null;
+  }
+
+  function enrich(s, evt, p) {
+    if (evt.kind === 'handshake') {
+      if (evt.type === 'ClientHello') Object.assign(evt.detail = {}, extractClientHello(p));
+      else if (evt.type === 'ServerHello') {
+        evt.detail = extractServerHello(p);
+        if (evt.detail.helloRetry) { evt.type = 'HelloRetryRequest'; s.awaitRetry = true; }
+        else {
+          if (evt.detail.selectedVersion) s.version = evt.detail.selectedVersion;
+          else if (evt.detail.serverVersion) s.version = s.version || evt.detail.serverVersion;
+          if (evt.detail.cipherSuite) s.suite = evt.detail.cipherSuite.replace(/\(0x[0-9A-Fa-f]+\)/, '');
+          if (evt.detail.pskAccepted) s.resumed = true;
+        }
+      }
+      else if (evt.type === 'Certificate' || evt.type === 'CertificateStatus') {
+        evt.certs = extractCerts(p);
+        if (evt.certs.length) s.certs = s.certs.concat(evt.certs.map(c => ({ ...c, dir: evt.dir })));
+      }
+      else if (evt.type === 'NewSessionTicket') evt.detail = { note: 'session resumption ticket' };
+    } else if (evt.kind === 'alert') {
+      evt.detail = extractAlert(p, evt.inline);
+      s.alerts.push(evt.detail);
+    } else if (evt.kind === 'fatal') {
+      evt.detail = extractAlert(p, evt.inline);
+      const t = p.match(/([A-Za-z.$]+Exception[^\n]*)/); if (t) evt.detail.exception = t[1];
+      s.errors.push(evt.detail);
+    } else if (evt.kind === 'trusted') {
+      const c = extractCerts(p); if (c.length) env.push({ kind: 'trustedCert', cert: c[0] });
+      evt.certs = c;
+    }
+  }
+
+  function feedLine(line) {
+    stats.lines++;
+    // continuation of a multi-line payload?
+    if (cur) {
+      if (line === ')' || line === ')\r') { finishCapture(); return; }
+      if (!cur.skim) {
+        if (cur.len < MAX_PAYLOAD * 2) { cur.buf.push(line); cur.len += line.length; }
+        else cur.skim = true; // runaway payload: stop storing, keep skimming to ')'
+      }
+      return;
+    }
+    // stack-trace continuation for a pending ERROR record
+    if (pendingError && /^\s+(at |Caused by:|\.\.\. \d+ more)/.test(line)) {
+      if (pendingError.stack.length < 40) pendingError.stack.push(line.trim());
+      return;
+    }
+    pendingError = null;
+
+    const h = line.match(HDR_RE);
+    if (!h) { stats.dropped++; return; }
+    stats.records++;
+    const [, level, , threadName, tsRaw, source, msg] = h;
+    const ts = parseTs(tsRaw);
+    const opensPayload = /\($/.test(msg.trim());
+
+    // ERROR records: always keep, attach to current thread session
+    if (level === 'ERROR' || level === 'SEVERE') {
+      const s = threads.get(threadName) || sessionFor(threadName, ts, false);
+      const evt = { kind: 'error', dir: null, ts, tsRaw, source, label: msg.replace(/\($/, '').trim(), stack: [] };
+      const exc = msg.match(/([A-Za-z.$]+Exception[^(]*)/);
+      s.errors.push({ description: evt.label, exception: exc ? exc[1].trim() : null });
+      push(s, evt); pendingError = evt;
+      if (s.status === 'in-progress') s.status = 'failed';
+      if (opensPayload) cur = { evt, s, buf: [], len: 0, skim: false };
+      return;
+    }
+
+    const cls = classifyMessage(msg.replace(/\($/, '').trim());
+    if (!cls) {
+      if (opensPayload) cur = { evt: null, s: null, buf: [], len: 0, skim: true }; // skim unknown payloads (Raw read, keygen…)
+      stats.dropped++;
+      return;
+    }
+
+    if (cls.kind === 'env') { env.push({ kind: 'env', text: cls.inline, ts: tsRaw }); return; }
+
+    const isCH = cls.kind === 'handshake' && cls.type === 'ClientHello';
+    const s = sessionFor(threadName, ts, isCH);
+    if (isCH) {
+      if (s.awaitRetry) s.awaitRetry = false;
+      s.sawHello = true;
+      if (s.role === null) s.role = cls.dir === 'out' ? 'client' : 'server';
+    }
+
+    if (cls.kind === 'negotiated') {
+      const m = cls.inline.match(/version[:\s]+(\S+)/); if (m) s.version = m[1];
+      return;
+    }
+    if (cls.kind === 'sessionInit') {
+      if (s.status === 'in-progress') s.status = s.resumed ? 'resumed' : 'completed';
+      return;
+    }
+
+    const evt = { kind: cls.kind, type: cls.type || null, dir: cls.dir || null, ts, tsRaw, source,
+                  label: cls.type || cls.kind, inline: cls.inline || null };
+    push(s, evt);
+
+    if (cls.kind === 'handshake' && cls.type === 'Finished' && cls.dir === 'in') {
+      if (s.status === 'in-progress') s.status = s.resumed ? 'resumed' : 'completed';
+    }
+    if (cls.kind === 'handshake' && cls.type === 'Finished') s.finishedSeen = (s.finishedSeen || 0) + 1;
+    if (cls.kind === 'alert' || cls.kind === 'fatal') {
+      // fatal alert => failed (unless close_notify)
+      if (/fatal/i.test(msg) || cls.kind === 'fatal') s.status = 'failed';
+    }
+
+    if (opensPayload && cls.capture) cur = { evt, s, buf: [], len: 0, skim: false };
+    else if (opensPayload) cur = { evt: null, s: null, buf: [], len: 0, skim: true };
+    else if (cls.kind === 'alert') { evt.detail = extractAlert(null, msg); s.alerts.push(evt.detail); }
+  }
+
+  function finalize() {
+    finishCapture();
+    for (const s of sessions) {
+      if (s.status === 'in-progress')
+        s.status = s.errors.length || s.alerts.some(a => a.level === 'fatal') ? 'failed'
+                 : (s.finishedSeen >= 1 ? (s.resumed ? 'resumed' : 'completed') : 'incomplete');
+      // derive sni/alpn from first ClientHello
+      const ch = s.events.find(e => e.type === 'ClientHello' && e.detail);
+      if (ch && ch.detail) { s.sni = ch.detail.sni || null; s.alpn = (ch.detail.alpn || [])[0] || null; }
+      s.durationMs = (s.endTs != null && s.startTs != null) ? s.endTs - s.startTs : null;
+    }
+    return { sessions, env, stats };
+  }
+
+  return { feedLine, finalize, stats };
+}
+
+if (typeof module !== 'undefined') module.exports = { createParser, HDR_RE, classifyMessage, extractCerts, extractClientHello, extractServerHello, parseTs };
+
+self.onmessage = async (e) => {
+  const file = e.data.file;
+  const parser = createParser();
+  const CH = 4 * 1048576;
+  const dec = new TextDecoder('utf-8');
+  let carry = '', done = 0;
+  try {
+    for (let off = 0; off < file.size; off += CH) {
+      const buf = await file.slice(off, off + CH).arrayBuffer();
+      const text = carry + dec.decode(buf, { stream: off + CH < file.size });
+      const lines = text.split('\n');
+      carry = lines.pop();
+      for (const l of lines) parser.feedLine(l.endsWith('\r') ? l.slice(0, -1) : l);
+      done = Math.min(off + CH, file.size);
+      self.postMessage({ progress: done / file.size });
+    }
+    if (carry) parser.feedLine(carry);
+    self.postMessage({ result: parser.finalize() });
+  } catch (err) {
+    self.postMessage({ error: String(err && err.message || err) });
+  }
+};
+</script>
+
+<script type="text/plain" id="sample-log">2026-07-17 10:15:00.001 INFO  com.acme.pay.Boot - Starting TreasuryGateway on host tg-prod-01
+javax.net.ssl|DEBUG|01|main|2026-07-17 10:15:01.010 IST|SSLContextImpl.java:428|trustStore is: /opt/java/lib/security/cacerts
+javax.net.ssl|DEBUG|01|main|2026-07-17 10:15:01.012 IST|TrustStoreManager.java:112|trustStore type is: pkcs12
+javax.net.ssl|DEBUG|01|main|2026-07-17 10:15:01.013 IST|TrustStoreManager.java:113|trustStore provider is:
+2026-07-17 10:15:01.500 DEBUG com.acme.pay.mq.Sender - enqueue MT103 batch id=8842
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.234 IST|ClientHello.java:809|Produced ClientHello handshake message (
+"ClientHello": {
+  "client version"      : "TLSv1.2",
+  "random"              : "AB 12 F0 9C 55 D2 71 03 8E 44 AA 19 27 63 0B EE",
+  "session id"          : "",
+  "cipher suites"       : "[TLS_AES_128_GCM_SHA256(0x1301), TLS_AES_256_GCM_SHA384(0x1302), TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384(0xC030)]",
+  "compression methods" : "00",
+  "extensions"          : [
+    "server_name (0)": {
+      type=host_name (0), value=saa.acmebank.internal
+    },
+    "supported_versions (43)": {
+      "versions": [TLSv1.3, TLSv1.2]
+    },
+    "key_share (51)": {
+      "client_shares": [
+        {
+          "named group: x25519"
+          "key_exchange": {
+            0000: 9F 11 22 33
+          }
+        },
+      ]
+    },
+    "application_layer_protocol_negotiation (16)": {
+      "protocol names": [http/1.1]
+    }
+  ]
+}
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.290 IST|SSLSocketInputRecord.java:214|Raw read (
+  0000: 16 03 03 00 7A 02 00 00   76 03 03 8F 12 AA 90 11
+  0010: 00 00 00 00 00 00 00 00   00 00 00 00 00 00 00 00
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.310 IST|ServerHello.java:867|Consuming ServerHello handshake message (
+"ServerHello": {
+  "server version"      : "TLSv1.2",
+  "random"              : "8F 12 AA 90 11 42 77 CD 20 8B 61 5E 90 41 22 D0",
+  "session id"          : "",
+  "cipher suite"        : "TLS_AES_128_GCM_SHA256(0x1301)",
+  "compression methods" : "00",
+  "extensions"          : [
+    "supported_versions (43)": {
+      "selected version": [TLSv1.3]
+    },
+    "key_share (51)": {
+      "server_share": {
+        "named group: x25519"
+      }
+    }
+  ]
+}
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.311 IST|SSLExtensions.java:192|Negotiated protocol version: TLSv1.3
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.340 IST|EncryptedExtensions.java:171|Consuming EncryptedExtensions handshake message (
+"EncryptedExtensions": [
+  "application_layer_protocol_negotiation (16)": {
+    "protocol names": [http/1.1]
+  }
+]
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.360 IST|CertificateMessage.java:1170|Consuming server Certificate handshake message (
+"Certificate": {
+  "certificate_request_context": "",
+  "certificate_list": [
+  {
+    "certificate" : {
+      "version"            : "v3",
+      "serial number"      : "0F A1 33 92 7C 55 10 08",
+      "signature algorithm": "SHA256withRSA",
+      "issuer"             : "CN=AcmeBank Internal CA G2, O=AcmeBank, C=DE",
+      "not before"         : "2025-11-01 00:00:00.000 UTC",
+      "not  after"         : "2026-08-04 23:59:59.000 UTC",
+      "subject"            : "CN=saa.acmebank.internal, OU=Treasury, O=AcmeBank",
+      "subject public key" : "RSA",
+      "extensions"         : [
+        ObjectId: 2.5.29.17 Criticality=false
+        SubjectAlternativeName [
+          DNSName: saa.acmebank.internal
+          DNSName: saa-dr.acmebank.internal
+        ]
+      ]
+    },
+    "extensions": {
+    }
+  },
+  {
+    "certificate" : {
+      "version"            : "v3",
+      "serial number"      : "01 00 00 00 00 02 F4 1A",
+      "signature algorithm": "SHA384withRSA",
+      "issuer"             : "CN=AcmeBank Root CA, O=AcmeBank, C=DE",
+      "not before"         : "2020-01-01 00:00:00.000 UTC",
+      "not  after"         : "2030-01-01 23:59:59.000 UTC",
+      "subject"            : "CN=AcmeBank Internal CA G2, O=AcmeBank, C=DE",
+      "subject public key" : "RSA",
+      "extensions"         : [
+        ObjectId: 2.5.29.19 Criticality=true
+        BasicConstraints:[
+          CA: true
+          PathLen: 0
+        ]
+      ]
+    },
+    "extensions": {
+    }
+  }
+]
+}
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.402 IST|CertificateVerify.java:1163|Consuming CertificateVerify handshake message (
+"CertificateVerify": {
+  "signature algorithm": rsa_pss_rsae_sha256
+}
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.431 IST|Finished.java:898|Consuming server Finished handshake message (
+"Finished": {
+  "verify data": {
+    0000: 11 22 33 44
+  }
+}
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.455 IST|Finished.java:673|Produced client Finished handshake message (
+"Finished": {
+  "verify data": {
+    0000: 55 66 77 88
+  }
+}
+)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.470 IST|SSLSessionImpl.java:243|Session initialized:  Session(1721191502470|TLS_AES_128_GCM_SHA256)
+javax.net.ssl|DEBUG|0E|https-exec-1|2026-07-17 10:15:02.610 IST|NewSessionTicket.java:562|Consuming NewSessionTicket post-handshake message (
+"NewSessionTicket": {
+  "ticket_lifetime"      : "86,400",
+  "ticket_nonce"         : "01",
+}
+)
+2026-07-17 10:15:03.001 INFO  com.acme.pay.saa.Uploader - FileAct putRequest ok
+javax.net.ssl|DEBUG|1A|mq-recv-3|2026-07-17 10:16:11.100 IST|ClientHello.java:809|Produced ClientHello handshake message (
+"ClientHello": {
+  "client version"      : "TLSv1.2",
+  "random"              : "77 00 AA BB 90 12 44 CE 8D 10 27 63 0B EE 41 22",
+  "session id"          : "5C 22 F1 90",
+  "cipher suites"       : "[TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384(0xC030), TLS_RSA_WITH_AES_128_CBC_SHA(0x002F)]",
+  "compression methods" : "00",
+  "extensions"          : [
+    "server_name (0)": {
+      type=host_name (0), value=legacy-fileact.partnerbank.com
+    },
+    "supported_versions (43)": {
+      "versions": [TLSv1.2]
+    }
+  ]
+}
+)
+javax.net.ssl|DEBUG|1A|mq-recv-3|2026-07-17 10:16:11.180 IST|ServerHello.java:867|Consuming ServerHello handshake message (
+"ServerHello": {
+  "server version"      : "TLSv1.2",
+  "random"              : "10 20 30 40 50 60 70 80 90 A0 B0 C0 D0 E0 F0 00",
+  "session id"          : "9A 8B 7C 6D",
+  "cipher suite"        : "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384(0xC030)",
+  "compression methods" : "00",
+  "extensions"          : [
+  ]
+}
+)
+javax.net.ssl|DEBUG|1A|mq-recv-3|2026-07-17 10:16:11.220 IST|CertificateMessage.java:366|Consuming server Certificate handshake message (
+"Certificates": [
+  "certificate" : {
+    "version"            : "v3",
+    "serial number"      : "5D 4C 3B 2A 19 08 F7 E6",
+    "signature algorithm": "SHA256withRSA",
+    "issuer"             : "CN=PartnerBank Issuing CA 1, O=PartnerBank, C=GB",
+    "not before"         : "2024-05-01 00:00:00.000 UTC",
+    "not  after"         : "2026-05-01 23:59:59.000 UTC",
+    "subject"            : "CN=legacy-fileact.partnerbank.com, O=PartnerBank, C=GB",
+    "subject public key" : "RSA",
+    "extensions"         : [
+      ObjectId: 2.5.29.17 Criticality=false
+      SubjectAlternativeName [
+        DNSName: legacy-fileact.partnerbank.com
+      ]
+    ]
+  }
+]
+)
+javax.net.ssl|ERROR|1A|mq-recv-3|2026-07-17 10:16:11.290 IST|TransportContext.java:352|Fatal (CERTIFICATE_EXPIRED): PKIX path validation failed: java.security.cert.CertPathValidatorException: validity check failed (
+"throwable" : {
+  javax.net.ssl.SSLHandshakeException: PKIX path validation failed: java.security.cert.CertPathValidatorException: validity check failed
+    at java.base/sun.security.ssl.Alert.createSSLException(Alert.java:131)
+    at java.base/sun.security.ssl.TransportContext.fatal(TransportContext.java:378)
+  Caused by: java.security.cert.CertPathValidatorException: validity check failed
+    at java.base/sun.security.provider.certpath.PKIXMasterCertPathValidator.validate(PKIXMasterCertPathValidator.java:135)
+}
+)
+javax.net.ssl|DEBUG|1A|mq-recv-3|2026-07-17 10:16:11.295 IST|Alert.java:238|Produced fatal alert: certificate_expired
+javax.net.ssl|DEBUG|1A|mq-recv-3|2026-07-17 10:16:11.301 IST|SSLSocketImpl.java:1755|close the underlying socket
+2026-07-17 10:16:12.000 ERROR com.acme.pay.mq.Receiver - channel LEGACY.FILEACT down, will retry
+</script>
+
+<script>
+/* ============ JDK 11+/17/21 javax.net.debug SSL log parser ============ */
+/* Record header: javax.net.ssl|LEVEL|threadId|threadName|timestamp|source|message */
+const HDR_RE = /^javax\.net\.ssl\|([A-Z]+)\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$/;
+
+const HS_TYPES = [
+  'ClientHello','ServerHello','HelloRetryRequest','EncryptedExtensions',
+  'CertificateRequest','CertificateVerify','CertificateStatus','Certificate',
+  'ServerKeyExchange','ClientKeyExchange','ServerHelloDone','Finished',
+  'NewSessionTicket','KeyUpdate','ChangeCipherSpec'
+];
+
+// Messages whose multi-line payload we capture. Everything else with a '(' payload is skimmed.
+function classifyMessage(msg) {
+  // e.g. "Produced ClientHello handshake message (", "Consuming server Certificate handshake message ("
+  let m = msg.match(/^(Produced|Consuming|Consumed)\s+(?:client\s+|server\s+)?([A-Za-z]+)\s+(?:handshake\s+message|message|post-handshake message)/);
+  if (m) {
+    const t = HS_TYPES.find(t => t.toLowerCase() === m[2].toLowerCase());
+    if (t) return { kind: 'handshake', type: t, dir: m[1] === 'Produced' ? 'out' : 'in', capture: t !== 'ChangeCipherSpec' };
+  }
+  if (/ChangeCipherSpec/i.test(msg)) {
+    const dir = /^Produced/.test(msg) ? 'out' : 'in';
+    return { kind: 'handshake', type: 'ChangeCipherSpec', dir, capture: false };
+  }
+  m = msg.match(/^(Received|Produced)\s+(?:fatal\s+|warning\s+)?alert/i);
+  if (m) return { kind: 'alert', dir: m[1] === 'Produced' ? 'out' : 'in', capture: true, inline: msg };
+  if (/^Fatal \(/.test(msg)) return { kind: 'fatal', capture: true, inline: msg };
+  if (/^Negotiated protocol version/i.test(msg)) return { kind: 'negotiated', capture: false, inline: msg };
+  if (/^Session initialized:/i.test(msg)) return { kind: 'sessionInit', capture: false, inline: msg };
+  if (/^(trustStore is|trustStore type is|trustStore provider is|keyStore is|keyStore type is|Reload the trust store|Reloaded)/i.test(msg))
+    return { kind: 'env', capture: false, inline: msg };
+  if (/^Found trusted certificate/i.test(msg)) return { kind: 'trusted', capture: true };
+  if (/^adding as trusted certificates/i.test(msg)) return { kind: 'env', capture: false, inline: msg };
+  return null;
+}
+
+function parseTs(s) {
+  // "2023-10-05 14:23:45.123 IST" -> ms (zone ignored; deltas within one log share a zone)
+  const m = s.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\.(\d{3})/);
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]);
+}
+
+/* ---------- payload field extraction ---------- */
+function extractClientHello(p) {
+  const out = {};
+  let m = p.match(/"client version"\s*:\s*"([^"]+)"/); if (m) out.clientVersion = m[1];
+  m = p.match(/"cipher suites"\s*:\s*"?\[([\s\S]*?)\]"?/); if (m) out.offeredSuites = m[1].split(',').map(s => s.trim()).filter(Boolean);
+  m = p.match(/type=host_name[^,]*,\s*value=([^\s\n\r}]+)/); if (m) out.sni = m[1];
+  m = p.match(/"supported_versions[^"]*"\s*:\s*\{\s*"versions"\s*:\s*\[([^\]]+)\]/); if (m) out.supportedVersions = m[1].split(',').map(s => s.trim());
+  m = p.match(/"application_layer_protocol_negotiation[^"]*"\s*:\s*\{\s*"protocol names"\s*:\s*\[([^\]]+)\]/); if (m) out.alpn = m[1].split(',').map(s => s.trim());
+  m = p.match(/"session id"\s*:\s*"([^"]*)"/); if (m && m[1]) out.sessionId = m[1].slice(0, 24) + (m[1].length > 24 ? '…' : '');
+  if (/"pre_shared_key/.test(p)) out.psk = true;
+  const groups = p.match(/"key_share[^"]*"\s*:\s*\{([\s\S]*?)\n\s*\}/);
+  if (groups) { const g = groups[1].match(/named group:\s*([A-Za-z0-9_\-]+)/g); if (g) out.keyShareGroups = g.map(x => x.replace(/named group:\s*/, '')); }
+  return out;
+}
+
+function extractServerHello(p) {
+  const out = {};
+  let m = p.match(/"server version"\s*:\s*"([^"]+)"/); if (m) out.serverVersion = m[1];
+  m = p.match(/"cipher suite"\s*:\s*"([^"]+)"/); if (m) out.cipherSuite = m[1];
+  m = p.match(/"selected version"\s*:\s*\[([^\]]+)\]/); if (m) out.selectedVersion = m[1].trim();
+  if (/"pre_shared_key/.test(p)) out.pskAccepted = true;
+  m = p.match(/"session id"\s*:\s*"([^"]*)"/); if (m && m[1]) out.sessionId = m[1].slice(0, 24) + (m[1].length > 24 ? '…' : '');
+  if (/HelloRetryRequest/i.test(p) || /CF 21 AD 74 E5 9A 61 11/i.test(p)) out.helloRetry = true;
+  return out;
+}
+
+function extractCerts(p) {
+  const certs = [];
+  // Split on each "certificate" : { block (JDK prints exactly this inside certificate_list)
+  const re = /"certificate"\s*:\s*\{/g;
+  let m, starts = [];
+  while ((m = re.exec(p)) !== null) starts.push(m.index);
+  for (let i = 0; i < starts.length; i++) {
+    const seg = p.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : p.length);
+    const c = {};
+    const f = (re2) => { const mm = seg.match(re2); return mm ? mm[1].trim() : null; };
+    c.serial = f(/"serial number"\s*:\s*"?([^"\n]+)"?/);
+    c.sigAlg = f(/"signature algorithm"\s*:\s*"([^"]+)"/);
+    c.issuer = f(/"issuer"\s*:\s*"([^"]+)"/);
+    c.notBefore = f(/"not before"\s*:\s*"([^"]+)"/);
+    c.notAfter = f(/"not\s+after"\s*:\s*"([^"]+)"/);   // JDK prints "not  after" (two spaces)
+    c.subject = f(/"subject"\s*:\s*"([^"]+)"/);
+    c.keyAlg = f(/"subject public key"\s*:\s*"?([^"\n,]+)"?/);
+    const san = seg.match(/SubjectAlternativeName\s*\[([\s\S]*?)\]/);
+    if (san) {
+      const names = san[1].match(/(DNSName|IPAddress|RFC822Name):\s*\S+/g);
+      if (names) c.san = names.map(s => s.trim());
+    }
+    if (/BasicConstraints[\s\S]{0,120}?CA:\s*true/i.test(seg)) c.isCA = true;
+    c.notAfterMs = c.notAfter ? parseTs(c.notAfter) : null;
+    c.notBeforeMs = c.notBefore ? parseTs(c.notBefore) : null;
+    if (c.subject || c.serial) certs.push(c);
+  }
+  return certs;
+}
+
+function extractAlert(p, inline) {
+  const out = {};
+  let m = p && p.match(/"level"\s*:\s*"([^"]+)"/); if (m) out.level = m[1];
+  m = p && p.match(/"description"\s*:\s*"([^"]+)"/); if (m) out.description = m[1];
+  if (!out.description && inline) {
+    m = inline.match(/alert[:\s]+([a-z_]+)/i); if (m) out.description = m[1];
+    if (/fatal/i.test(inline)) out.level = out.level || 'fatal';
+  }
+  return out;
+}
+
+/* ---------- streaming line consumer ---------- */
+function createParser() {
+  const MAX_PAYLOAD = 64 * 1024, MAX_EVENTS = 800, MAX_SESSIONS = 3000;
+  const sessions = [], env = [], threads = new Map();
+  let cur = null;           // multi-line capture state {evt, buf, len, depth, skim}
+  let stats = { lines: 0, records: 0, kept: 0, dropped: 0 };
+  let pendingError = null;  // ERROR record collecting stack trace lines
+
+  function sessionFor(threadName, ts, isClientHello) {
+    let s = threads.get(threadName);
+    const needNew = !s || (isClientHello && s.sawHello && !s.awaitRetry);
+    if (needNew) {
+      if (sessions.length >= MAX_SESSIONS) return s || dummy(threadName);
+      s = { id: sessions.length + 1, thread: threadName, startTs: ts, endTs: ts,
+            events: [], role: null, status: 'in-progress', version: null, suite: null,
+            sni: null, alpn: null, sawHello: false, awaitRetry: false, resumed: false,
+            certs: [], alerts: [], errors: [], truncated: false };
+      sessions.push(s); threads.set(threadName, s);
+    }
+    return s;
+  }
+  function dummy(t) { return { events: [], alerts: [], errors: [], certs: [], truncated: true, thread: t }; }
+
+  function push(s, evt) {
+    s.endTs = evt.ts || s.endTs;
+    if (s.events.length < MAX_EVENTS) { s.events.push(evt); stats.kept++; }
+    else s.truncated = true;
+  }
+
+  function finishCapture() {
+    if (!cur) return;
+    const { evt, s } = cur;
+    if (!cur.skim && evt) {
+      const p = cur.buf.join('\n');
+      evt.raw = p.length > MAX_PAYLOAD ? p.slice(0, MAX_PAYLOAD) + '\n…[truncated]' : p;
+      enrich(s, evt, p);
+    }
+    cur = null;
+  }
+
+  function enrich(s, evt, p) {
+    if (evt.kind === 'handshake') {
+      if (evt.type === 'ClientHello') Object.assign(evt.detail = {}, extractClientHello(p));
+      else if (evt.type === 'ServerHello') {
+        evt.detail = extractServerHello(p);
+        if (evt.detail.helloRetry) { evt.type = 'HelloRetryRequest'; s.awaitRetry = true; }
+        else {
+          if (evt.detail.selectedVersion) s.version = evt.detail.selectedVersion;
+          else if (evt.detail.serverVersion) s.version = s.version || evt.detail.serverVersion;
+          if (evt.detail.cipherSuite) s.suite = evt.detail.cipherSuite.replace(/\(0x[0-9A-Fa-f]+\)/, '');
+          if (evt.detail.pskAccepted) s.resumed = true;
+        }
+      }
+      else if (evt.type === 'Certificate' || evt.type === 'CertificateStatus') {
+        evt.certs = extractCerts(p);
+        if (evt.certs.length) s.certs = s.certs.concat(evt.certs.map(c => ({ ...c, dir: evt.dir })));
+      }
+      else if (evt.type === 'NewSessionTicket') evt.detail = { note: 'session resumption ticket' };
+    } else if (evt.kind === 'alert') {
+      evt.detail = extractAlert(p, evt.inline);
+      s.alerts.push(evt.detail);
+    } else if (evt.kind === 'fatal') {
+      evt.detail = extractAlert(p, evt.inline);
+      const t = p.match(/([A-Za-z.$]+Exception[^\n]*)/); if (t) evt.detail.exception = t[1];
+      s.errors.push(evt.detail);
+    } else if (evt.kind === 'trusted') {
+      const c = extractCerts(p); if (c.length) env.push({ kind: 'trustedCert', cert: c[0] });
+      evt.certs = c;
+    }
+  }
+
+  function feedLine(line) {
+    stats.lines++;
+    // continuation of a multi-line payload?
+    if (cur) {
+      if (line === ')' || line === ')\r') { finishCapture(); return; }
+      if (!cur.skim) {
+        if (cur.len < MAX_PAYLOAD * 2) { cur.buf.push(line); cur.len += line.length; }
+        else cur.skim = true; // runaway payload: stop storing, keep skimming to ')'
+      }
+      return;
+    }
+    // stack-trace continuation for a pending ERROR record
+    if (pendingError && /^\s+(at |Caused by:|\.\.\. \d+ more)/.test(line)) {
+      if (pendingError.stack.length < 40) pendingError.stack.push(line.trim());
+      return;
+    }
+    pendingError = null;
+
+    const h = line.match(HDR_RE);
+    if (!h) { stats.dropped++; return; }
+    stats.records++;
+    const [, level, , threadName, tsRaw, source, msg] = h;
+    const ts = parseTs(tsRaw);
+    const opensPayload = /\($/.test(msg.trim());
+
+    // ERROR records: always keep, attach to current thread session
+    if (level === 'ERROR' || level === 'SEVERE') {
+      const s = threads.get(threadName) || sessionFor(threadName, ts, false);
+      const evt = { kind: 'error', dir: null, ts, tsRaw, source, label: msg.replace(/\($/, '').trim(), stack: [] };
+      const exc = msg.match(/([A-Za-z.$]+Exception[^(]*)/);
+      s.errors.push({ description: evt.label, exception: exc ? exc[1].trim() : null });
+      push(s, evt); pendingError = evt;
+      if (s.status === 'in-progress') s.status = 'failed';
+      if (opensPayload) cur = { evt, s, buf: [], len: 0, skim: false };
+      return;
+    }
+
+    const cls = classifyMessage(msg.replace(/\($/, '').trim());
+    if (!cls) {
+      if (opensPayload) cur = { evt: null, s: null, buf: [], len: 0, skim: true }; // skim unknown payloads (Raw read, keygen…)
+      stats.dropped++;
+      return;
+    }
+
+    if (cls.kind === 'env') { env.push({ kind: 'env', text: cls.inline, ts: tsRaw }); return; }
+
+    const isCH = cls.kind === 'handshake' && cls.type === 'ClientHello';
+    const s = sessionFor(threadName, ts, isCH);
+    if (isCH) {
+      if (s.awaitRetry) s.awaitRetry = false;
+      s.sawHello = true;
+      if (s.role === null) s.role = cls.dir === 'out' ? 'client' : 'server';
+    }
+
+    if (cls.kind === 'negotiated') {
+      const m = cls.inline.match(/version[:\s]+(\S+)/); if (m) s.version = m[1];
+      return;
+    }
+    if (cls.kind === 'sessionInit') {
+      if (s.status === 'in-progress') s.status = s.resumed ? 'resumed' : 'completed';
+      return;
+    }
+
+    const evt = { kind: cls.kind, type: cls.type || null, dir: cls.dir || null, ts, tsRaw, source,
+                  label: cls.type || cls.kind, inline: cls.inline || null };
+    push(s, evt);
+
+    if (cls.kind === 'handshake' && cls.type === 'Finished' && cls.dir === 'in') {
+      if (s.status === 'in-progress') s.status = s.resumed ? 'resumed' : 'completed';
+    }
+    if (cls.kind === 'handshake' && cls.type === 'Finished') s.finishedSeen = (s.finishedSeen || 0) + 1;
+    if (cls.kind === 'alert' || cls.kind === 'fatal') {
+      // fatal alert => failed (unless close_notify)
+      if (/fatal/i.test(msg) || cls.kind === 'fatal') s.status = 'failed';
+    }
+
+    if (opensPayload && cls.capture) cur = { evt, s, buf: [], len: 0, skim: false };
+    else if (opensPayload) cur = { evt: null, s: null, buf: [], len: 0, skim: true };
+    else if (cls.kind === 'alert') { evt.detail = extractAlert(null, msg); s.alerts.push(evt.detail); }
+  }
+
+  function finalize() {
+    finishCapture();
+    for (const s of sessions) {
+      if (s.status === 'in-progress')
+        s.status = s.errors.length || s.alerts.some(a => a.level === 'fatal') ? 'failed'
+                 : (s.finishedSeen >= 1 ? (s.resumed ? 'resumed' : 'completed') : 'incomplete');
+      // derive sni/alpn from first ClientHello
+      const ch = s.events.find(e => e.type === 'ClientHello' && e.detail);
+      if (ch && ch.detail) { s.sni = ch.detail.sni || null; s.alpn = (ch.detail.alpn || [])[0] || null; }
+      s.durationMs = (s.endTs != null && s.startTs != null) ? s.endTs - s.startTs : null;
+    }
+    return { sessions, env, stats };
+  }
+
+  return { feedLine, finalize, stats };
+}
+
+if (typeof module !== 'undefined') module.exports = { createParser, HDR_RE, classifyMessage, extractCerts, extractClientHello, extractServerHello, parseTs };
+  /* parser also available on main thread (for sample string parse) */
+
+const $ = s => document.querySelector(s);
+const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt != null) n.textContent = txt; return n; };
+const fmtTime = ms => { if (ms == null) return '—'; const d = new Date(ms); return String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0')+':'+String(d.getUTCSeconds()).padStart(2,'0')+'.'+String(d.getUTCMilliseconds()).padStart(3,'0'); };
+const fmtDelta = d => d == null ? '' : (d >= 1000 ? '+'+(d/1000).toFixed(2)+'s' : '+'+d+'ms');
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+let DATA = null, filtered = [], activeIdx = -1, selectedStep = -1;
+
+/* ---------- file intake ---------- */
+const fileInput = $('#fileInput');
+$('#openBtn').onclick = () => fileInput.click();
+$('#browseBtn').onclick = () => fileInput.click();
+fileInput.onchange = () => { if (fileInput.files[0]) loadFile(fileInput.files[0]); fileInput.value=''; };
+const dz = $('#dropzone');
+['dragenter','dragover'].forEach(ev => document.body.addEventListener(ev, e => { e.preventDefault(); dz && dz.classList.add('drag'); }));
+['dragleave','drop'].forEach(ev => document.body.addEventListener(ev, e => { e.preventDefault(); dz && dz.classList.remove('drag'); }));
+document.body.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+$('#sampleBtn').onclick = () => {
+  const text = document.getElementById('sample-log').textContent;
+  const p = createParser();
+  for (const l of text.split('\n')) p.feedLine(l);
+  onParsed(p.finalize(), 'sample.log (embedded demo)', text.length, 0);
+};
+
+function loadFile(file) {
+  $('#hero').style.display = 'none';
+  $('#sessionView').style.display = 'none';
+  $('#progressWrap').style.display = 'flex';
+  $('#progressLabel').textContent = 'Parsing ' + file.name + ' (' + (file.size/1048576).toFixed(1) + ' MB)…';
+  const t0 = performance.now();
+  const src = document.getElementById('worker-src').textContent;
+  const worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  worker.onmessage = e => {
+    if (e.data.progress != null) $('#progressFill').style.width = (e.data.progress*100).toFixed(1) + '%';
+    else if (e.data.error) { $('#progressLabel').textContent = 'Parse failed: ' + e.data.error; worker.terminate(); }
+    else { onParsed(e.data.result, file.name, file.size, performance.now() - t0); worker.terminate(); }
+  };
+  worker.postMessage({ file });
+}
+
+/* ---------- post-parse ---------- */
+function onParsed(result, name, bytes, ms) {
+  DATA = result;
+  $('#progressWrap').style.display = 'none';
+  const ss = result.sessions;
+  const c = st => ss.filter(s => s.status === st).length;
+  $('#filemeta').textContent = name + ' · ' + (bytes/1048576).toFixed(1) + ' MB · ' + result.stats.lines.toLocaleString() + ' lines · ' + result.stats.records.toLocaleString() + ' ssl records · parsed in ' + Math.round(ms) + ' ms';
+  const ts = $('#topstats'); ts.innerHTML = '';
+  ts.append(chip(ss.length + ' sessions', ''), chip(c('completed') + ' ok', 'ok'), chip(c('resumed') + ' resumed', 'res'), chip(c('failed') + ' failed', 'err'));
+  const inc = c('incomplete'); if (inc) ts.append(chip(inc + ' incomplete', 'warn'));
+  function chip(t, cls) { const n = el('span', 'stat-chip ' + cls); n.innerHTML = '<b>' + esc(t.split(' ')[0]) + '</b> ' + esc(t.split(' ').slice(1).join(' ')); return n; }
+
+  const envBox = $('#envBox'), envLines = $('#envLines'); envLines.innerHTML = '';
+  const envItems = result.env.filter(e => e.kind === 'env');
+  if (envItems.length) { envBox.style.display = 'block'; envItems.slice(0, 30).forEach(e => envLines.append(el('div','env-line', e.text))); }
+  else envBox.style.display = 'none';
+
+  $('#search').disabled = false; $('#failedOnly').disabled = false;
+  $('#hintbar').style.display = ss.length ? 'block' : 'none';
+  applyFilter();
+  if (!ss.length) {
+    $('#hero').style.display = 'flex';
+    $('#dropzone').querySelector('p').innerHTML = 'No <code>javax.net.ssl</code> records found in that file.<br>Make sure the JVM ran with <code>-Djavax.net.debug=ssl,handshake</code> (JDK 11+ format).';
+  }
+}
+
+/* ---------- sidebar ---------- */
+$('#search').oninput = applyFilter;
+$('#failedOnly').onchange = applyFilter;
+function applyFilter() {
+  if (!DATA) return;
+  const q = $('#search').value.trim().toLowerCase();
+  const fo = $('#failedOnly').checked;
+  filtered = DATA.sessions.filter(s => {
+    if (fo && s.status !== 'failed') return false;
+    if (!q) return true;
+    return [s.sni, s.thread, s.suite, s.version, s.status].some(v => v && String(v).toLowerCase().includes(q));
+  });
+  renderList();
+  if (filtered.length) selectSession(0); else { $('#sessionView').style.display = 'none'; }
+}
+function renderList() {
+  const list = $('#sessionList'); list.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  filtered.forEach((s, i) => {
+    const d = el('div', 'sess'); d.dataset.i = i;
+    const r1 = el('div', 'row1');
+    r1.append(el('span', 'dot ' + s.status));
+    r1.append(el('span', 'host', s.sni || s.thread || ('session #' + s.id)));
+    const r2 = el('div', 'row2');
+    r2.append(el('span', null, '#' + s.id), el('span', null, s.version || '—'), el('span', null, fmtTime(s.startTs)));
+    d.append(r1, r2);
+    d.onclick = () => selectSession(i);
+    frag.append(d);
+  });
+  list.append(frag);
+}
+
+/* ---------- session view ---------- */
+function selectSession(i) {
+  activeIdx = i; selectedStep = -1; closeDrawer();
+  document.querySelectorAll('.sess').forEach(n => n.classList.toggle('active', +n.dataset.i === i));
+  const n = document.querySelector('.sess[data-i="'+i+'"]'); if (n) n.scrollIntoView({ block: 'nearest' });
+  const s = filtered[i]; if (!s) return;
+  $('#hero').style.display = 'none';
+  $('#sessionView').style.display = 'block';
+  $('#main').scrollTop = 0;
+  renderHeader(s); renderSteps(s);
+}
+
+function renderHeader(s) {
+  const h = $('#sessHeader'); h.innerHTML = '';
+  const tr = el('div', 'titleRow');
+  tr.append(el('h2', null, s.sni || s.thread || 'session #' + s.id));
+  tr.append(el('span', 'badge ' + s.status, s.status));
+  if (s.resumed) tr.append(el('span', 'badge resumed', 'psk / ticket'));
+  const nav = el('div', null); nav.id = 'sessNav';
+  const prev = el('button', null, '‹ prev'), next = el('button', null, 'next ›');
+  prev.onclick = () => activeIdx > 0 && selectSession(activeIdx - 1);
+  next.onclick = () => activeIdx < filtered.length - 1 && selectSession(activeIdx + 1);
+  nav.append(prev, next); tr.append(nav);
+  const meta = el('div'); meta.id = 'sessMeta';
+  const mk = (k, v) => { const sp = el('span'); sp.innerHTML = esc(k) + ' <b>' + esc(v) + '</b>'; return sp; };
+  meta.append(mk('session', '#' + s.id + ' / ' + DATA.sessions.length));
+  meta.append(mk('thread', s.thread || '—'));
+  meta.append(mk('role', s.role === 'server' ? 'JVM is server' : 'JVM is client'));
+  if (s.version) meta.append(mk('negotiated', s.version));
+  if (s.suite) meta.append(mk('suite', s.suite));
+  if (s.alpn) meta.append(mk('alpn', s.alpn));
+  if (s.durationMs != null) meta.append(mk('duration', s.durationMs + ' ms'));
+  if (s.truncated) meta.append(mk('note', 'event list truncated'));
+  h.append(tr, meta);
+  const lh = $('#laneHead'); lh.innerHTML = '';
+  const jvmLabel = 'THIS JVM' + (s.role === 'server' ? ' · SERVER' : ' · CLIENT');
+  const peerLabel = s.role === 'server' ? 'PEER · CLIENT' : (s.sni ? s.sni.toUpperCase() + ' · SERVER' : 'PEER · SERVER');
+  lh.append(el('span', 'laneLabel client', jvmLabel), el('span', 'laneLabel server', peerLabel));
+}
+
+function renderSteps(s) {
+  const box = $('#steps'); box.innerHTML = '';
+  let prevTs = null;
+  const frag = document.createDocumentFragment();
+  s.events.forEach((e, idx) => {
+    if (e.kind === 'error' || e.kind === 'fatal') {
+      const band = el('div', 'step');
+      const tsd = el('div', 'ts'); tsd.innerHTML = tsCell(e.ts, prevTs); band.append(tsd);
+      const b = el('div', 'eventBand err');
+      b.innerHTML = '⚠ ' + esc(e.label || (e.detail && e.detail.description) || 'Fatal error') + (e.stack && e.stack.length ? '<small>' + esc(e.stack.slice(0,3).join('\n')) + '</small>' : '');
+      b.onclick = () => openDrawer(s, e, idx);
+      band.append(b); frag.append(band);
+      prevTs = e.ts || prevTs; return;
+    }
+    if (e.kind === 'alert') {
+      const band = el('div', 'step');
+      const tsd = el('div', 'ts'); tsd.innerHTML = tsCell(e.ts, prevTs); band.append(tsd);
+      const lvl = e.detail && e.detail.level || '';
+      const b = el('div', 'eventBand err');
+      b.innerHTML = '🛑 Alert ' + (e.dir === 'out' ? 'sent' : 'received') + ': <b>' + esc((e.detail && e.detail.description) || '?') + '</b>' + (lvl ? ' (' + esc(lvl) + ')' : '');
+      b.onclick = () => openDrawer(s, e, idx);
+      band.append(b); frag.append(band);
+      prevTs = e.ts || prevTs; return;
+    }
+    // handshake arrow
+    const st = el('div', 'step ' + (e.dir === 'out' ? 'out' : 'in'));
+    st.dataset.idx = idx;
+    const tsd = el('div', 'ts'); tsd.innerHTML = tsCell(e.ts, prevTs); st.append(tsd);
+    const az = el('div', 'arrowZone ' + (e.dir === 'out' ? 'out' : 'in'));
+    az.append(el('div', 'msgLabel', e.type || e.label));
+    az.append(el('div', 'wire'));
+    const sub = subLabel(e); if (sub) az.append(el('div', 'msgSub', sub));
+    az.onclick = () => { document.querySelectorAll('.step.selected').forEach(x=>x.classList.remove('selected')); st.classList.add('selected'); openDrawer(s, e, idx); };
+    st.append(az); frag.append(st);
+    if ((e.type === 'Certificate' || e.type === 'CertificateStatus') && e.certs && e.certs.length) {
+      const strip = el('div', 'step'); strip.append(el('div'));
+      const cs = el('div', 'certStrip');
+      e.certs.forEach(c => {
+        const cls = certState(c);
+        const chipEl = el('span', 'certChip ' + cls, cn(c.subject) + (cls === 'expired' ? ' · EXPIRED' : cls === 'expiring' ? ' · expiring' : ''));
+        chipEl.onclick = ev => { ev.stopPropagation(); openDrawer(s, e, idx); };
+        cs.append(chipEl);
+      });
+      strip.append(cs); frag.append(strip);
+    }
+    if (e.type === 'Finished' && e.dir === 'in' && s.status !== 'failed') {
+      frag.append((() => { const t = el('div','step'); t.append(el('div')); t.append(el('div','tick','— handshake complete · application data —')); return t; })());
+    }
+    prevTs = e.ts || prevTs;
+  });
+  box.append(frag);
+}
+function tsCell(ts, prev) {
+  const d = (ts != null && prev != null) ? ts - prev : null;
+  return '<span class="abs">' + fmtTime(ts) + '</span><br><span class="delta' + (d != null && d > 500 ? ' slow' : '') + '">' + fmtDelta(d) + '</span>';
+}
+function subLabel(e) {
+  const d = e.detail || {};
+  if (e.type === 'ClientHello') return [d.sni && 'SNI ' + d.sni, d.supportedVersions && d.supportedVersions.join('/'), d.offeredSuites && d.offeredSuites.length + ' suites', d.psk && 'PSK offered'].filter(Boolean).join(' · ');
+  if (e.type === 'ServerHello') return [d.selectedVersion || d.serverVersion, d.cipherSuite && d.cipherSuite.replace(/\(0x[0-9A-Fa-f]+\)/,''), d.pskAccepted && 'PSK accepted'].filter(Boolean).join(' · ');
+  if (e.type === 'Certificate' && e.certs) return e.certs.length + ' certificate' + (e.certs.length > 1 ? 's in chain' : '');
+  if (e.type === 'NewSessionTicket') return 'resumption ticket issued';
+  if (e.type === 'HelloRetryRequest') return 'server requested new ClientHello';
+  return '';
+}
+const cn = subj => { const m = subj && subj.match(/CN=([^,]+)/); return m ? m[1] : (subj || 'certificate'); };
+function certState(c) {
+  if (!c.notAfterMs) return '';
+  const now = Date.now();
+  if (c.notAfterMs < now) return 'expired';
+  if (c.notAfterMs - now < 30 * 86400000) return 'expiring';
+  return 'valid';
+}
+
+/* ---------- drawer ---------- */
+function openDrawer(s, e, idx) {
+  selectedStep = idx;
+  $('#drawerTitle').textContent = (e.type || e.kind) + (e.dir ? (e.dir === 'out' ? '  ·  JVM → peer' : '  ·  peer → JVM') : '');
+  const b = $('#drawerBody'); b.innerHTML = '';
+  const kv = el('dl', 'kv');
+  const add = (k, v, cls) => { if (v == null || v === '') return; kv.append(el('dt', null, k)); const dd = el('dd', cls || null); dd.textContent = v; kv.append(dd); };
+  add('timestamp', e.tsRaw || fmtTime(e.ts));
+  add('direction', e.dir ? (e.dir === 'out' ? 'sent by this JVM' : 'received from peer') : '—', e.dir === 'out' ? 'hl-tx' : 'hl-rx');
+  add('log source', e.source);
+  const d = e.detail || {};
+  if (e.type === 'ClientHello') {
+    add('SNI', d.sni, 'hl-tx'); add('client version', d.clientVersion);
+    add('supported versions', d.supportedVersions && d.supportedVersions.join(', '));
+    add('ALPN', d.alpn && d.alpn.join(', '));
+    add('key share groups', d.keyShareGroups && d.keyShareGroups.join(', '));
+    add('session id', d.sessionId); add('PSK offered', d.psk ? 'yes (resumption attempt)' : null, 'hl-ok');
+    b.append(kv);
+    if (d.offeredSuites) {
+      b.append(el('h4', null, 'Offered cipher suites (' + d.offeredSuites.length + ')'));
+      const ul = el('div', 'suiteList');
+      d.offeredSuites.forEach(x => { const row = el('div', s.suite && x.includes(s.suite) ? 'sel' : null, (s.suite && x.includes(s.suite) ? '✓ ' : '  ') + x); ul.append(row); });
+      b.append(ul);
+    }
+  } else if (e.type === 'ServerHello' || e.type === 'HelloRetryRequest') {
+    add('negotiated version', d.selectedVersion || d.serverVersion, 'hl-ok');
+    add('selected suite', d.cipherSuite, 'hl-ok');
+    add('PSK accepted', d.pskAccepted ? 'yes — session resumed' : null, 'hl-ok');
+    add('session id', d.sessionId);
+    b.append(kv);
+  } else if (e.kind === 'alert' || e.kind === 'fatal' || e.kind === 'error') {
+    add('level', d.level, 'hl-err'); add('description', d.description || e.label, 'hl-err');
+    add('exception', d.exception, 'hl-err');
+    b.append(kv);
+    if (e.stack && e.stack.length) { b.append(el('h4', null, 'Stack trace')); const pre = el('pre'); pre.textContent = e.stack.join('\n'); b.append(pre); }
+  } else {
+    Object.entries(d).forEach(([k, v]) => add(k, Array.isArray(v) ? v.join(', ') : String(v)));
+    b.append(kv);
+  }
+  if (e.certs && e.certs.length) {
+    b.append(el('h4', null, 'Certificate chain (' + e.certs.length + ')'));
+    e.certs.forEach((c, i) => {
+      const state = certState(c);
+      const card = el('div', 'certCard ' + state);
+      card.append(el('div', 'cn', cn(c.subject)));
+      card.append(el('div', 'role', c.isCA ? (i === e.certs.length - 1 ? 'intermediate / root CA' : 'intermediate CA') : 'leaf certificate'));
+      if (state) { const days = Math.round((c.notAfterMs - Date.now())/86400000); card.append(el('span', 'flag ' + state, state === 'expired' ? 'EXPIRED ' + Math.abs(days) + 'd ago' : state === 'expiring' ? 'expires in ' + days + 'd' : 'valid ' + days + 'd')); }
+      const ckv = el('dl', 'kv');
+      const cadd = (k, v, cls) => { if (!v) return; ckv.append(el('dt', null, k)); const dd = el('dd', cls||null); dd.textContent = v; ckv.append(dd); };
+      cadd('subject', c.subject); cadd('issuer', c.issuer); cadd('serial', c.serial);
+      cadd('valid from', c.notBefore); cadd('valid until', c.notAfter, state === 'expired' ? 'hl-err' : state === 'expiring' ? 'hl-warn' : null);
+      cadd('key', c.keyAlg); cadd('signature', c.sigAlg);
+      cadd('SAN', c.san && c.san.join('  '));
+      card.append(ckv);
+      b.append(card);
+      if (i < e.certs.length - 1) b.append(el('div', 'chainLink', '↑ issued by ↓'));
+    });
+  }
+  if (e.raw) { b.append(el('h4', null, 'Raw payload from log')); const pre = el('pre'); pre.textContent = e.raw; b.append(pre); }
+  $('#drawer').classList.add('open'); $('#backdrop').classList.add('open');
+}
+function closeDrawer() { $('#drawer').classList.remove('open'); $('#backdrop').classList.remove('open'); document.querySelectorAll('.step.selected').forEach(x=>x.classList.remove('selected')); }
+$('#drawerClose').onclick = closeDrawer;
+$('#backdrop').onclick = closeDrawer;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeDrawer();
+  if (!filtered.length || e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); if (activeIdx < filtered.length - 1) selectSession(activeIdx + 1); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); if (activeIdx > 0) selectSession(activeIdx - 1); }
+});
+</script>
+</body>
+</html>
